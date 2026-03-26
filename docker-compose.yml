@@ -1,0 +1,87 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# BeeMonitor – Docker Compose
+#
+# Services
+# --------
+#   postgres  – PostgreSQL 15 with persistent volume
+#   backend   – Node.js Express + MQTT subscriber
+#
+# Usage
+# -----
+#   cp backend/.env.example backend/.env   # adjust as needed
+#   docker compose up --build
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ──────────────────────────────────────────────────────── PostgreSQL 15 ───
+  postgres:
+    image: postgres:15-alpine
+    container_name: beemonitor-postgres
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB:       beemonitor
+      POSTGRES_USER:     beemonitor
+      POSTGRES_PASSWORD: beemonitor123
+
+    ports:
+      # Expose to host for local tooling (e.g. psql, pgAdmin)
+      - "5432:5432"
+
+    volumes:
+      # Persistent data volume so data survives container restarts
+      - postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U beemonitor -d beemonitor"]
+      interval: 10s
+      timeout:  5s
+      retries:  5
+      start_period: 15s
+
+  # ──────────────────────────────────────────────────── Node.js backend ────
+  backend:
+    build:
+      context:    ./backend
+      dockerfile: Dockerfile
+    container_name: beemonitor-backend
+    restart: unless-stopped
+
+    depends_on:
+      postgres:
+        condition: service_healthy   # wait for PG to be ready before starting
+
+    environment:
+      NODE_ENV:      production
+
+      # Database – points to the postgres service above
+      DB_HOST:       postgres
+      DB_PORT:       5432
+      DB_NAME:       beemonitor
+      DB_USER:       beemonitor
+      DB_PASSWORD:   beemonitor123
+
+      # MQTT broker – change to your own broker URL if desired
+      MQTT_BROKER:   mqtt://broker.hivemq.com:1883
+      MQTT_TOPIC:    beemonitor/+/data
+
+      # HTTP port
+      PORT:          3001
+
+    ports:
+      - "3001:3001"
+
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3001/health || exit 1"]
+      interval: 30s
+      timeout:  10s
+      retries:  3
+      start_period: 20s
+
+# ─────────────────────────────────────────────────────────── Volumes ────────
+volumes:
+  postgres_data:
+    driver: local
